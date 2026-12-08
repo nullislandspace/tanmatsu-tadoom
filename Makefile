@@ -1,5 +1,9 @@
 PORT ?= /dev/ttyACM0
-BADGELINKPORT ?= $(PORT)
+# BadgeLink transport. Empty (the default) means raw USB through libusb, the
+# only thing the Tanmatsu exposes in BadgeLink mode (16d0:0f9a, vendor interface
+# ff:00:00, no CDC-ACM, so there is no /dev/ttyACM* for it). host:port
+# selects a TCP proxy, anything else a serial device.
+BADGELINKPORT ?=
 
 IDF_PATH ?= $(shell cat .IDF_PATH 2>/dev/null || echo `pwd`/esp-idf)
 IDF_TOOLS_PATH ?= $(shell cat .IDF_TOOLS_PATH 2>/dev/null || echo `pwd`/esp-idf-tools)
@@ -57,11 +61,15 @@ badgelink:
 	git clone https://github.com/badgeteam/esp32-component-badgelink.git badgelink
 	cd badgelink/tools; ./install.sh
 
-# Determine badgelink connection argument: --tcp for host:port, --port for serial devices
-BADGELINK_CONN := $(if $(findstring :,$(BADGELINKPORT)),--tcp $(BADGELINKPORT),--port $(BADGELINKPORT))
+# Determine badgelink connection argument: --tcp for host:port, --port for
+# serial devices, nothing at all for raw USB (badgelink.sh then uses libusb).
+BADGELINK_CONN := $(if $(BADGELINKPORT),$(if $(findstring :,$(BADGELINKPORT)),--tcp $(BADGELINKPORT),--port $(BADGELINKPORT)),)
 
 APP_SLUG ?= at.cavac.tadoom
 APPFS_SLUG ?= tanmatsu-tadoom
+# Version stored in the badge AppFS entry. Kept equal to the metadata.json
+# revision so the badge sees a new app instead of the old one.
+APP_VERSION ?= 4
 APP_INSTALL_BASE_PATH ?= /sd/apps/
 APP_INSTALL_PATH = $(APP_INSTALL_BASE_PATH)$(APP_SLUG)
 
@@ -69,7 +77,7 @@ APP_INSTALL_PATH = $(APP_INSTALL_BASE_PATH)$(APP_SLUG)
 install: build
 	@echo "=== Installing application ==="
 	@echo "Uploading tanmatsu-tadoom.bin to AppFS as $(APPFS_SLUG)..."
-	cd badgelink/tools; ./badgelink.sh $(BADGELINK_CONN) appfs upload $(APPFS_SLUG) "TaDoom" 0 ../../$(BUILD)/tanmatsu-tadoom.bin
+	cd badgelink/tools; ./badgelink.sh $(BADGELINK_CONN) appfs upload $(APPFS_SLUG) "TaDoom" $(APP_VERSION) ../../$(BUILD)/tanmatsu-tadoom.bin
 	@echo "Creating directory $(APP_INSTALL_PATH)..."
 	cd badgelink/tools; ./badgelink.sh $(BADGELINK_CONN) fs mkdir $(APP_INSTALL_PATH) || true
 	@echo "Uploading metadata.json..."

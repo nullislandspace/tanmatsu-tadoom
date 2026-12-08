@@ -81,9 +81,6 @@ static int music_volume = 15; /* 0-15 */
 static uint8_t *current_midi_data = NULL;
 static int current_midi_len = 0;
 
-/* External BSP audio function */
-extern void bsp_audio_initialize(uint32_t rate);
-
 /* Stop a channel. If called from the mixer (audio task, Core 1), only
  * NULL the data pointer - do NOT call W_UnlockLumpNum because the zone
  * allocator has no thread safety. The lump unlock is deferred to
@@ -347,15 +344,17 @@ void I_InitSound(void)
     /* Create audio mutex */
     audio_mutex = xSemaphoreCreateMutex();
 
-    /* Initialize audio hardware via BSP.
-     * bsp_audio_initialize() hardcodes I2S to 44100 Hz and enables the
-     * channel.  To reconfigure the clock we must disable the channel
-     * first, set the new rate, then re-enable. */
-    bsp_audio_initialize(AUDIO_SAMPLE_RATE);
+    /* Audio hardware comes from the BSP: bsp_device_initialize() already
+     * initialized the codec and I2S at 44100 Hz and enabled the channel.
+     * bsp_audio_set_rate() calls i2s_channel_reconfig_std_clock(), which
+     * requires a disabled channel, so the DOOM rate change stays wrapped in
+     * disable/enable. */
     bsp_audio_get_i2s_handle(&i2s_handle);
-    i2s_channel_disable(i2s_handle);
-    bsp_audio_set_rate(AUDIO_SAMPLE_RATE);
-    i2s_channel_enable(i2s_handle);
+    if (i2s_handle) {
+        i2s_channel_disable(i2s_handle);
+        bsp_audio_set_rate(AUDIO_SAMPLE_RATE);
+        i2s_channel_enable(i2s_handle);
+    }
     bsp_audio_set_amplifier(true);
     bsp_audio_set_volume(80);
 

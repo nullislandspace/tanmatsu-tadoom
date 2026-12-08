@@ -1,9 +1,16 @@
 dependencies:
   idf: ">=5.5.1"
   # Exact pins: this project is frozen on ESP-IDF 5.5.x (see idf6_sd_fuckup.md).
-  # badge-bsp 0.9.9 switched bsp_display_get_parameters() to
-  # bsp_display_color_format_t / bsp_display_endianness_t; the port follows it
-  # as of PR #3, so this must stay at 0.9.9 or later.
-  badgeteam/badge-bsp: "=0.9.9"
+  # BSP 2 brings mipi_dsi_abstraction 2.0.1, which reads the panel ID during
+  # st7701_initialize() and picks the ST7701 init sequence that belongs to that
+  # panel revision. The old driver only knows the original sequence, and running
+  # it against a newer display (or the new sequence against an old one) can
+  # damage the panel.
+  # BSP 2 also owns the SD card power/reset and mounts it for us (main/sdcard.c)
+  # and initializes the codec and I2S inside bsp_device_initialize().
+  badgeteam/badge-bsp: "=2.0.3"
   robotman2412/pax-gfx: "=2.2.2"
-  hfmanson/hidhost: "=1.0.0"
+  # USB HID boot keyboard support lives in components/hidhost (vendored, not a
+  # managed component) so we can patch it freely. Upstream hfmanson/hidhost
+  # 1.0.0 pins badge-bsp ^0.9.2, which would block BSP 2; the local copy asks
+  # for BSP 2 instead.
