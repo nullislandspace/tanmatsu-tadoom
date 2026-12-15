@@ -129,10 +129,11 @@ void app_main(void)
         return;
     }
 
-    /* BSP initialization with RGB888 display */
+    /* BSP initialization with an RGB565 display: two bytes a pixel instead
+     * of three, for the upscale loop and for the blit */
     const bsp_configuration_t bsp_config = {
         .display = {
-            .requested_color_format = BSP_DISPLAY_COLOR_FORMAT_24_888RGB,
+            .requested_color_format = BSP_DISPLAY_COLOR_FORMAT_16_565RGB,
             .num_fbs = 1,
         },
     };
@@ -157,14 +158,14 @@ void app_main(void)
     /* Initialize PAX framebuffer with cache-aligned, DMA-safe memory.
      * DMA2D reads this buffer for display; without alignment, cache
      * sync operations can corrupt adjacent heap allocations. */
-    size_t fb_size = display_h_res * display_v_res * 3; /* RGB888 */
+    size_t fb_size = display_h_res * display_v_res * 2; /* RGB565 */
     void *fb_mem = heap_caps_aligned_alloc(64, fb_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
     if (!fb_mem) {
         ESP_LOGE(TAG, "Failed to allocate DMA-safe framebuffer (%u bytes)", (unsigned)fb_size);
         return;
     }
     memset(fb_mem, 0, fb_size);
-    pax_buf_init(&pax_framebuffer, fb_mem, display_h_res, display_v_res, PAX_BUF_24_888RGB);
+    pax_buf_init(&pax_framebuffer, fb_mem, display_h_res, display_v_res, PAX_BUF_16_565RGB);
     pax_buf_reversed(&pax_framebuffer, display_data_endian == BSP_DISPLAY_ENDIAN_BIG);
 
     /* FIX2-BEGIN: Splash blits disabled to avoid DMA2D activity during init.

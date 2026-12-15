@@ -6,6 +6,7 @@
 #include "config.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -52,7 +53,11 @@ extern QueueHandle_t input_event_queue;
 
 /* Internal state */
 static uint8_t *doom_fb = NULL;       /* 320x200 8-bit framebuffer */
-static uint32_t rgb_palette[256];     /* Current palette as 0x00RRGGBB */
+/* Current palette as RGB565 in the display's byte order. In internal RAM:
+ * the upscale loop reads it for every pixel. */
+static DRAM_ATTR uint16_t rgb_palette[256];
+/* Physical column -> offset of the source row in doom_fb */
+static DRAM_ATTR uint16_t row_offset[480];
 static uint16_t scale_x[800];        /* Pre-computed source X for upscale */
 static uint16_t scale_y[480];        /* Pre-computed source Y for upscale */
 static size_t logical_w, logical_h;   /* Landscape dimensions after rotation */
@@ -274,7 +279,7 @@ void I_UpdateVideoMode(void)
     R_InitBuffer(SCREENWIDTH, SCREENHEIGHT);
 }
 
-/* Palette upload: build RGB888 lookup table from PLAYPAL + gamma */
+/* Palette upload: build the RGB565 lookup table from PLAYPAL + gamma */
 static int newpal = 0;
 #define NO_PALETTE_CHANGE 1000
 
@@ -307,7 +312,10 @@ static void I_UploadNewPalette(int pal)
         uint8_t r = gtable[pal_data[i * 3 + 0]];
         uint8_t g = gtable[pal_data[i * 3 + 1]];
         uint8_t b = gtable[pal_data[i * 3 + 2]];
-        rgb_palette[i] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+        uint16_t c = (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+        if (display_data_endian == BSP_DISPLAY_ENDIAN_BIG)
+            c = (uint16_t)((c << 8) | (c >> 8));
+        rgb_palette[i] = c;
     }
 
     W_UnlockLumpNum(pplump);
@@ -323,32 +331,35 @@ void I_FinishUpdate(void)
     }
 
     /*
-     * Upscale 320x200 8-bit -> logical 800x480 RGB888, then rotate 90° CW
+     * Upscale 320x200 8-bit -> logical 800x480 RGB565, then rotate 90° CW
      * into the physical 480x800 PAX framebuffer.
      *
      * Physical (px, py) maps to logical (py, logical_h - 1 - px).
-     * PAX_BUF_24_888RGB with little-endian data stores pixels as B,G,R bytes.
      */
-    uint8_t *dst = (uint8_t *)pax_buf_get_pixels(&pax_framebuffer);
+    uint16_t *dst = (uint16_t *)pax_buf_get_pixels(&pax_framebuffer);
     int phys_w = (int)display_h_res;    /* 480 */
     int phys_h = (int)display_v_res;    /* 800 */
-    int dst_pitch = phys_w * 3;
+
+    static int offsets_ready;
+    if (!offsets_ready) {
+        for (int px = 0; px < phys_w && px < 480; px++)
+            row_offset[px] = (uint16_t)(scale_y[logical_h - 1 - px] * 320);
+        offsets_ready = 1;
+    }
 
     for (int py = 0; py < phys_h; py++) {
         /* Logical X = py (physical row -> logical column) */
-        uint16_t sx = scale_x[py];
-        uint8_t *dst_row = dst + py * dst_pitch;
+        const uint8_t *src_col = doom_fb + scale_x[py];
+        uint16_t *dst_row = dst + py * phys_w;
 
-        for (int px = 0; px < phys_w; px++) {
-            /* Logical Y = logical_h - 1 - px (physical col -> logical row, flipped) */
-            uint16_t sy = scale_y[logical_h - 1 - px];
-            uint32_t color = rgb_palette[doom_fb[sy * 320 + sx]];
-            uint8_t r = (color >> 16) & 0xFF;
-            uint8_t g = (color >> 8) & 0xFF;
-            uint8_t b = color & 0xFF;
-            dst_row[px * 3 + 0] = b;
-            dst_row[px * 3 + 1] = g;
-            dst_row[px * 3 + 2] = r;
+        /* Logical Y = logical_h - 1 - px (physical col -> logical row, flipped) */
+        for (int px = 0; px < phys_w; px += 4) {
+            uint16_t a = rgb_palette[src_col[row_offset[px + 0]]];
+            uint16_t b = rgb_palette[src_col[row_offset[px + 1]]];
+            uint16_t c = rgb_palette[src_col[row_offset[px + 2]]];
+            uint16_t d = rgb_palette[src_col[row_offset[px + 3]]];
+            ((uint32_t *)dst_row)[px / 2 + 0] = a | ((uint32_t)b << 16);
+            ((uint32_t *)dst_row)[px / 2 + 1] = c | ((uint32_t)d << 16);
         }
     }
 
